@@ -1,0 +1,32 @@
+// usage: node repro.mjs <pretty|real> <prefetch|noprefetch> [pace]
+import { chromium } from 'playwright';
+const BASE = 'http://localhost:3210';
+const [, , kind = 'pretty', pf = 'prefetch', pace = '2'] = process.argv;
+const M = Number(pace);
+const b = await chromium.launch();
+const p = await (await b.newContext()).newPage();
+if (pf === 'noprefetch') await p.addInitScript(() => { window.__noPrefetch = true; });
+const rsc = []; p.on('request', (r) => { if (r.url().includes('_rsc=')) rsc.push(r.url()); });
+const path = () => p.url().replace(BASE, '');
+const wait = (ms) => p.waitForTimeout(ms * M);
+const choose = async (v) => { await p.click(`#opt-${v}`); await wait(600); };
+const cont = async (label) => {
+  const before = p.url(); const n = rsc.length;
+  await p.hover('#continue'); await wait(700);
+  await p.click('#continue');
+  const ok = await p.waitForURL((u) => u.toString() !== before, { timeout: 10000 }).then(() => true).catch(() => false);
+  await wait(1000);
+  const heading = await p.textContent('#step').catch(() => '?');
+  console.log(`  ${label}: ${ok ? 'OK  ' : 'DEAD'} -> ${path()}  [${heading}]  rsc=${rsc.length - n}`);
+  return ok;
+};
+console.log(`== ${kind} URLs, ${pf}, pace x${M}`);
+await p.goto(`${BASE}/${kind}/a`); await wait(1500);
+await choose(1); await cont('A -> B');
+await choose(1); await cont('B -> C');
+await choose(2); await cont('C -> D');
+await p.goBack(); await wait(1500); console.log(`  back -> ${path()}`);
+await p.goBack(); await wait(1500); console.log(`  back -> ${path()}`);
+const ok = await cont('B -> C again');
+console.log(ok ? '  RESULT: no bug' : '  RESULT: *** BUG REPRODUCED (dead click) ***');
+await b.close();
